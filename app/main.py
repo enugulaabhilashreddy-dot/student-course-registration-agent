@@ -10,6 +10,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.agent.graph import build_collection_graph
 from app.api.routes import router
+from app.observability.langfuse import close_langfuse, initialize_langfuse
 
 
 def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
@@ -21,9 +22,14 @@ def create_app(graph: CompiledStateGraph | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        application.state.observability = initialize_langfuse()
         application.state.graph = graph if graph is not None else build_collection_graph()
-        yield
-        application.state.graph = None
+        try:
+            yield
+        finally:
+            close_langfuse(application.state.observability)
+            application.state.observability = None
+            application.state.graph = None
 
     application = FastAPI(
         title="Student Course Registration Agent",

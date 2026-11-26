@@ -42,6 +42,7 @@ def make_graph(
     extractor=None,
     eligibility_checker=None,
     status_checker=None,
+    identity_verifier=None,
     registrar=None,
     course_loader=load_courses,
     available_courses_loader=None,
@@ -64,6 +65,7 @@ def make_graph(
                 "registered": False,
             }
         ),
+        identity_verifier=identity_verifier or (lambda _student_id, _state: False),
         course_loader=course_loader,
         available_courses_loader=available_courses_loader or (
             lambda: [course for course in course_loader() if course["available"]]
@@ -284,6 +286,7 @@ def test_registration_status_inquiry_collects_student_id_then_uses_status_tool()
             "S1001": analysis(action("registration_status", [], student_id="S1001")),
         },
         status_checker=status_checker,
+        identity_verifier=lambda _student_id, _state: True,
     )
 
     first = invoke_turn("Did I register for C101?", graph=graph)
@@ -294,6 +297,20 @@ def test_registration_status_inquiry_collects_student_id_then_uses_status_tool()
     assert second["registration_lookup_results"][0].registered is True
     assert second["student_name"] is None
     assert second["registration_active"] is False
+
+
+def test_registration_status_lookup_fails_closed_without_identity_verification():
+    status_calls = []
+    graph = make_graph(
+        {"Check C101 for S1001": analysis(action("registration_status", ["C101"], student_id="S1001"))},
+        status_checker=lambda student_id, course_id: status_calls.append((student_id, course_id)),
+    )
+
+    result = invoke_turn("Check C101 for S1001", graph=graph)
+
+    assert "can't verify identity" in result["messages"][-1].content
+    assert status_calls == []
+    assert result["registration_lookup_results"] == []
 
 
 def test_mixed_course_count_and_requirement_questions_are_both_answered():

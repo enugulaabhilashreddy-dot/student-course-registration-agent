@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agent.intent_classifier import CourseLoader, IntentClassifier
 from app.agent.state import StudentRegistrationState, apply_student_updates
+from app.observability.langfuse import observation, safe_update
 from app.schemas.intents import IntentAction, MessageAnalysis
 from app.schemas.student import StudentInformation
 from app.schemas.tool_results import EligibilityResult, RegistrationStatusResult
@@ -26,6 +27,7 @@ from app.tools.registration_tools import RegistrationError, get_registration_sta
 
 EligibilityChecker = Callable[[str, int | float], dict[str, object]]
 RegistrationStatusChecker = Callable[[str, str], dict[str, object]]
+IdentityVerifier = Callable[[str, StudentRegistrationState], bool]
 AvailableCourseLoader = Callable[[], list[CourseRecord]]
 
 
@@ -40,6 +42,12 @@ def classify_intent(
         return {"intent_error": "No user message was available for classification."}
     text = _message_text(latest)
     normalized = " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
+    if state.get("registration_status") == "registered" and _is_completed_registration_correction(text):
+        analysis = MessageAnalysis(actions=[IntentAction(
+            kind="clarification", course_references=[], list_scope=None,
+            student_id=None, score=None,
+        )], ambiguous=False)
+        return {"current_intent": analysis.model_dump(), "intent_error": None}
     if re.search(r"\b(summarize|summarise|summary)\b", normalized) and re.search(
         r"\b(conversation|chat|discussion|previous|earlier|our)\b", normalized
     ):
@@ -63,7 +71,10 @@ def classify_intent(
 
     if state.get("active_inquiry") == "personal_eligibility":
         try:
-            courses = course_loader()
+            with observation("tool.course_catalogue.load") as span:
+                courses = course_loader()
+                if span is not None:
+                    safe_update(span, output={"result_category": "loaded", "item_count": len(courses)})
         except Exception:
             courses = []
         mentioned = find_course_references_in_text(text, courses)
@@ -165,7 +176,10 @@ def prepare_registration(
         return updates
 
     try:
-        courses = course_loader()
+        with observation("tool.course_catalogue.load") as span:
+            courses = course_loader()
+            if span is not None:
+                safe_update(span, output={"result_category": "loaded", "item_count": len(courses)})
     except Exception:
         # Registration's own validation will return the catalogue error; do not
         # guess a course while preparing the current workflow.
@@ -196,11 +210,24 @@ def answer_inquiries(
     available_course_loader: AvailableCourseLoader = get_available_courses,
     eligibility_checker: EligibilityChecker = check_course_eligibility,
     status_checker: RegistrationStatusChecker = get_registration_status,
+    identity_verifier: IdentityVerifier = lambda _student_id, _state: False,
 ) -> dict[str, object]:
     """Execute requested read-only actions using canonical tool results only."""
     latest = _latest_human_message(state)
     if latest is None:
         return _inquiry_error("No user message was available.")
+    if (
+        state.get("registration_status") == "registered"
+        and _is_completed_registration_correction(_message_text(latest))
+    ):
+        return {
+            "messages": [AIMessage(content=(
+                "That registration is already complete and cannot be changed in this chat. "
+                "I have not changed the stored registration. Please contact the registrar "
+                "to request a correction."
+            ))],
+            "intent_error": None,
+        }
 
     analysis = _analysis(state)
     if any(action.kind == "greeting" for action in analysis.actions):
@@ -220,7 +247,10 @@ def answer_inquiries(
         return {"messages": [AIMessage(content=reply)], "inquiry_errors": [], "intent_error": None}
 
     try:
-        courses = course_loader()
+        with observation("tool.course_catalogue.load") as span:
+            courses = course_loader()
+            if span is not None:
+                safe_update(span, output={"result_category": "loaded", "item_count": len(courses)})
     except (CourseDataError, JsonStorageError):
         return _inquiry_error("I could not read the course catalogue.")
 
@@ -245,7 +275,13 @@ def answer_inquiries(
         if action.kind in {"course_list", "course_count"}:
             scope = action.list_scope or ("available" if action.kind == "course_list" else "all")
             try:
-                rows = available_course_loader() if scope == "available" else courses
+                if scope == "available":
+                    with observation("tool.course_catalogue.available") as span:
+                        rows = available_course_loader()
+                        if span is not None:
+                            safe_update(span, output={"result_category": "loaded", "item_count": len(rows)})
+                else:
+                    rows = courses
             except Exception:
                 replies.append("I could not retrieve the course list just now. Please try again.")
                 continue
@@ -358,7 +394,15 @@ def answer_inquiries(
 
             for course_id in course_ids:
                 try:
-                    result = EligibilityResult.model_validate(eligibility_checker(course_id, score))
+                    with observation("tool.eligibility.check") as span:
+                        result = EligibilityResult.model_validate(eligibility_checker(course_id, score))
+                        if span is not None:
+                            safe_update(
+                                span,
+                                output={
+                                    "result_category": "eligible" if result.eligible else "not_eligible"
+                                }
+                            )
                     eligibility_results.append(result)
                     replies.append(
                         f"For {result.course_id} with a score of {result.score:g}%, you are "
@@ -379,6 +423,24 @@ def answer_inquiries(
 
         if action.kind == "registration_status":
             student_id = action.student_id or status_student_id
+            if student_id:
+                try:
+                    verified = identity_verifier(student_id, state)
+                except Exception:
+                    verified = False
+                if not verified:
+                    replies.append(
+                        "I can't verify identity for registration lookups in this chat. "
+                        "Please use an approved student verification channel."
+                    )
+                    updates.update({
+                        "active_inquiry": None,
+                        "inquiry_student_id": None,
+                        "inquiry_course_ids": [],
+                        "inquiry_missing_fields": [],
+                        "registration_lookup_results": [],
+                    })
+                    continue
             course_ids = [course["course_id"] for course in resolved] + unknown
             if not course_ids and state.get("active_inquiry") == "registration_status":
                 course_ids = list(state.get("inquiry_course_ids", []))
@@ -403,7 +465,15 @@ def answer_inquiries(
 
             for course_id in course_ids:
                 try:
-                    result = RegistrationStatusResult.model_validate(status_checker(student_id, course_id))
+                    with observation("tool.registration.status") as span:
+                        result = RegistrationStatusResult.model_validate(status_checker(student_id, course_id))
+                        if span is not None:
+                            safe_update(
+                                span,
+                                output={
+                                    "result_category": "record_found" if result.registered else "record_not_found"
+                                }
+                            )
                     status_results.append(result)
                     replies.append(
                         f"A registration record {'was found' if result.registered else 'was not found'} "
@@ -440,7 +510,18 @@ def answer_inquiries(
 
 def clarify_intent(state: StudentRegistrationState) -> dict[str, object]:
     """Ask a focused action clarification without starting student collection."""
-    if state.get("confirmation_status") == "pending":
+    latest = _latest_human_message(state)
+    if (
+        state.get("registration_status") == "registered"
+        and latest is not None
+        and _is_completed_registration_correction(_message_text(latest))
+    ):
+        prompt = (
+            "That registration is already complete and cannot be changed in this chat. "
+            "I have not changed the stored registration. Please contact the registrar "
+            "to request a correction."
+        )
+    elif state.get("confirmation_status") == "pending":
         prompt = (
             "Your registration is still awaiting a decision. Say 'CONFIRM REGISTRATION' "
             "to proceed or 'CANCEL REGISTRATION' to decline."
@@ -448,6 +529,14 @@ def clarify_intent(state: StudentRegistrationState) -> dict[str, object]:
     else:
         prompt = "Would you like course information, an eligibility check, registration status, or a new registration?"
     return {"messages": [AIMessage(content=prompt)]}
+
+
+def _is_completed_registration_correction(message: str) -> bool:
+    """Identify attempted edits after completion without treating them as a new draft."""
+    text = message.casefold()
+    correction = re.search(r"\b(actually|wrong|incorrect|correct|change|update|replace|switch|meant)\b", text)
+    target = re.search(r"\b(student\s*id|id|name|course|c\d{3,})\b", text)
+    return bool(correction and target)
 
 
 def report_intent_error(state: StudentRegistrationState) -> dict[str, object]:

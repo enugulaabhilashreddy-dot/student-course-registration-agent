@@ -19,5 +19,19 @@
     "student_id": "1003",
     "course_id": "C102",
     "score": 99
+  },
+  {
+    "registration_id": "f31cd13e-0b6d-4ac5-9ba9-961d35f7c1bd",
+    "student_name": "Jihu",
+    "student_id": "1004",
+    "course_id": "C105",
+    "score": 90
+  },
+  {
+    "registration_id": "68b7a690-d021-4ffd-9d76-28a2318b25bc",
+    "student_name": "Rahul Reddy",
+    "student_id": "STU2001",
+    "course_id": "C105",
+    "score": 95.0
   }
 ]

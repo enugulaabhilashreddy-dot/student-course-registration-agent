@@ -136,6 +136,32 @@ def test_course_correction_after_eligibility_revalidates_new_course():
     assert registrations[0]["course_id"] == "C103"
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Actually, my student ID is 2001",
+        "I entered the wrong course. Change it to C101.",
+    ],
+)
+def test_corrections_after_completed_registration_are_referred_without_mutation(message):
+    calls, registrations = [], []
+    graph = build_graph({"Initial": DETAILS}, checker_calls=calls, registrar_calls=registrations)
+    pending = invoke_turn("Initial", graph=graph, thread_id=f"completed-correction-{message[:8]}")
+    completed = invoke_turn(
+        "CONFIRM REGISTRATION", graph=graph, thread_id=f"completed-correction-{message[:8]}"
+    )
+
+    result = invoke_turn(message, graph=graph, thread_id=f"completed-correction-{message[:8]}")
+
+    assert completed["registration_status"] == "registered"
+    assert result["registration_result"] == completed["registration_result"]
+    assert result["student_id"] == completed["student_id"]
+    assert result["course_id"] == completed["course_id"]
+    assert "cannot be changed" in result["messages"][-1].content
+    assert "not changed" in result["messages"][-1].content
+    assert len(registrations) == 1
+
+
 def test_multiple_field_correction_preserves_untouched_student_id_and_course():
     calls = []
     graph = build_graph(

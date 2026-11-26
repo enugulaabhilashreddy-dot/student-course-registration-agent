@@ -62,7 +62,12 @@ def chat(payload: ChatRequest, request: Request) -> ChatResponse:
     """Run one message through the shared graph and return its latest reply."""
     graph = _get_graph(request)
     try:
-        state = invoke_turn(payload.message, graph=graph, thread_id=payload.thread_id)
+        state = invoke_turn(
+            payload.message,
+            graph=graph,
+            thread_id=payload.thread_id,
+            observability=getattr(request.app.state, "observability", None),
+        )
         reply = _latest_assistant_text(state)
         return _chat_response(payload.thread_id, reply, state)
     except Exception as error:

@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 
 from app.agent.model_factory import create_chat_model, load_model_settings
+from app.observability.langfuse import observation, safe_update
 from app.agent.state import StudentRegistrationState
 from app.schemas.intents import IntentAction, MessageAnalysis
 from app.tools.course_tools import CourseRecord, find_course_references_in_text, load_courses
@@ -71,7 +72,10 @@ def classify_message_intent(
     if not isinstance(message, str) or not message.strip():
         raise ValueError("message must be a non-empty string.")
 
-    courses = course_loader()
+    with observation("tool.course_catalogue.load") as span:
+        courses = course_loader()
+        if span is not None:
+            safe_update(span, output={"result_category": "loaded", "item_count": len(courses)})
     catalogue_context = "\n".join(
         " | ".join(
             [

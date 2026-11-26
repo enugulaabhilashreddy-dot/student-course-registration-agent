@@ -15,6 +15,7 @@ from app.agent.state import (
     student_details_fingerprint,
 )
 from app.agent.routing import classify_confirmation_message
+from app.observability.langfuse import observation, safe_update
 from app.schemas.student import StudentInformation, StudentRegistrationDetails
 from app.schemas.tool_results import EligibilityResult, RegistrationResult
 from app.tools.eligibility_tools import check_course_eligibility
@@ -192,9 +193,12 @@ def revalidate_eligibility(
         }
 
     try:
-        result = EligibilityResult.model_validate(
-            eligibility_checker(details.course_id, details.score)
-        )
+        with observation("tool.eligibility.check") as span:
+            result = EligibilityResult.model_validate(
+                eligibility_checker(details.course_id, details.score)
+            )
+            if span is not None:
+                safe_update(span, output={"result_category": "eligible" if result.eligible else "not_eligible"})
     except Exception as error:
         return {
             "eligibility_result": None,
@@ -284,9 +288,17 @@ def confirm_and_register(
         return _confirmation_rejected("Current eligibility has not been confirmed for these details.")
 
     try:
-        fresh_result = EligibilityResult.model_validate(
-            eligibility_checker(details.course_id, details.score)
-        )
+        with observation("tool.eligibility.check") as span:
+            fresh_result = EligibilityResult.model_validate(
+                eligibility_checker(details.course_id, details.score)
+            )
+            if span is not None:
+                safe_update(
+                    span,
+                    output={
+                        "result_category": "eligible" if fresh_result.eligible else "not_eligible"
+                    }
+                )
     except Exception as error:
         return {
             "eligibility_result": None,
@@ -313,14 +325,17 @@ def confirm_and_register(
         }
 
     try:
-        registration = RegistrationResult.model_validate(
-            registrar(
-                student_name=details.student_name,
-                student_id=details.student_id,
-                course_id=details.course_id,
-                score=details.score,
+        with observation("tool.registration.register") as span:
+            registration = RegistrationResult.model_validate(
+                registrar(
+                    student_name=details.student_name,
+                    student_id=details.student_id,
+                    course_id=details.course_id,
+                    score=details.score,
+                )
             )
-        )
+            if span is not None:
+                safe_update(span, output={"result_category": "registered"})
     except Exception as error:
         return {
             "registration_status": "failed",
