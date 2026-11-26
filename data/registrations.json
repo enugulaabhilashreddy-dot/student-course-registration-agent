@@ -1,0 +1,23 @@
+[
+  {
+    "registration_id": "dc37c3c7-8ab5-4648-9be8-e514c29ecceb",
+    "student_name": "rahul",
+    "student_id": "1000",
+    "course_id": "C101",
+    "score": 80.0
+  },
+  {
+    "registration_id": "3d59e2a7-947a-4531-975e-21836c211afe",
+    "student_name": "Abhi",
+    "student_id": "1001",
+    "course_id": "C101",
+    "score": 85.0
+  },
+  {
+    "registration_id": "39a50e35-805a-4979-8cee-73911f5abd4f",
+    "student_name": "abhi",
+    "student_id": "1003",
+    "course_id": "C102",
+    "score": 99
+  }
+]

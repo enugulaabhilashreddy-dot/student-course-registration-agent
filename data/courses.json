@@ -1,0 +1,47 @@
+[
+  {
+    "course_id": "C101",
+    "course_name": "Artificial Intelligence",
+    "category": "Artificial Intelligence",
+    "description": "Foundations of AI, including search, reasoning, knowledge representation, and practical intelligent systems.",
+    "minimum_score": 60,
+    "available": true,
+    "aliases": ["AI"]
+  },
+  {
+    "course_id": "C102",
+    "course_name": "Machine Learning",
+    "category": "Machine Learning",
+    "description": "Supervised and unsupervised learning methods, model evaluation, and practical data-driven prediction.",
+    "minimum_score": 65,
+    "available": true,
+    "aliases": ["ML"]
+  },
+  {
+    "course_id": "C103",
+    "course_name": "Deep Learning",
+    "category": "Deep Learning",
+    "description": "Neural network fundamentals, training techniques, and applications in vision and sequential data.",
+    "minimum_score": 70,
+    "available": true,
+    "aliases": ["DL"]
+  },
+  {
+    "course_id": "C104",
+    "course_name": "Natural Language Processing",
+    "category": "Natural Language Processing",
+    "description": "Methods for processing and understanding human language, including text classification and language modeling.",
+    "minimum_score": 65,
+    "available": true,
+    "aliases": ["NLP"]
+  },
+  {
+    "course_id": "C105",
+    "course_name": "Generative AI",
+    "category": "Generative AI",
+    "description": "Generative models and their applications, covering prompt design, model capabilities, and responsible use.",
+    "minimum_score": 70,
+    "available": true,
+    "aliases": ["GenAI"]
+  }
+]
